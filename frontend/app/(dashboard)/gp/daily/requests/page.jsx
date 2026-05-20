@@ -7,8 +7,10 @@ import { Loader2, Plus, Package, Clock, CheckCircle, XCircle, Calendar, Trash2 }
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FieldGroup, Field, FieldLabel } from "@/components/ui/field";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +19,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useDataStore } from "@/lib/store";
 const requestSchema = z.object({
     quantity: z.coerce.number().min(1, "Quantity must be at least 1 kg"),
+  mrfOperatorId: z.string().min(1, "Please select an MRF operator"),
+  description: z.string().trim().min(3, "Description must be at least 3 characters"),
 });
 function getStatusIcon(status) {
     switch (status) {
@@ -50,27 +54,37 @@ function getStatusBadgeVariant(status) {
     }
 }
 export default function RequestsPage() {
-  const { wasteRequests, addWasteRequest, fetchWasteRequests, deleteWasteRequest, gpSetup } = useDataStore();
+  const { wasteRequests, addWasteRequest, fetchWasteRequests, deleteWasteRequest, fetchGPMrfOperators, mrfOperators, gpSetup } = useDataStore();
     const [isOpen, setIsOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
-    const { register, handleSubmit, reset, formState: { errors, isSubmitting }, } = useForm({
+    const { register, handleSubmit, reset, setValue, formState: { errors, isSubmitting }, } = useForm({
         resolver: zodResolver(requestSchema),
     });
 
   useEffect(() => {
     if (gpSetup?.id) {
       fetchWasteRequests(gpSetup.id).catch(() => null);
+      fetchGPMrfOperators(gpSetup.id).catch(() => null);
     }
-  }, [gpSetup?.id, fetchWasteRequests]);
+  }, [gpSetup?.id, fetchWasteRequests, fetchGPMrfOperators]);
 
     const onSubmit = async (data) => {
       try {
+        const selectedOperator = mrfOperators.find((operator) => operator.id === data.mrfOperatorId);
+        if (!selectedOperator) {
+          toast.error("Please select a valid MRF operator");
+          return;
+        }
+
         await new Promise((resolve) => setTimeout(resolve, 500));
         await addWasteRequest({
           id: `req-${Date.now()}`,
           gpId: gpSetup?.id || "",
           gpName: gpSetup?.gpName || "Unknown GP",
-          mrfId: null,
+          mrfId: selectedOperator.mrfId,
+          mrfOperatorId: selectedOperator.id,
+          mrfOperatorName: selectedOperator.operatorName || selectedOperator.username,
+          description: data.description,
           quantity: data.quantity,
           status: "pending",
           createdAt: new Date().toISOString(),
@@ -114,18 +128,42 @@ export default function RequestsPage() {
             <DialogHeader>
               <DialogTitle>New Pickup Request</DialogTitle>
               <DialogDescription>
-                Request waste pickup from your assigned MRF
+                Request waste pickup from any MRF operator in your selected taluk
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={handleSubmit(onSubmit)}>
               <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="mrfOperatorId">MRF Operator</FieldLabel>
+                  <Select onValueChange={(value) => setValue("mrfOperatorId", value)}>
+                    <SelectTrigger className="bg-background">
+                      <SelectValue placeholder="Select operator from this taluk"/>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {mrfOperators.length === 0 ? (<SelectItem value="no-operators" disabled>
+                          No MRF operators available in this taluk
+                        </SelectItem>) : (mrfOperators.map((operator) => (<SelectItem key={operator.id} value={operator.id}>
+                          {operator.operatorName || operator.username}
+                          {operator.mrfName ? ` - ${operator.mrfName}` : ""}
+                        </SelectItem>)))}
+                    </SelectContent>
+                  </Select>
+                  {errors.mrfOperatorId && (<p className="text-sm text-destructive mt-1">{errors.mrfOperatorId.message}</p>)}
+                </Field>
+
                 <Field>
                   <FieldLabel htmlFor="quantity">Waste Quantity (kg)</FieldLabel>
                   <Input id="quantity" type="number" placeholder="Enter quantity in kg" {...register("quantity")} className="bg-background"/>
                   {errors.quantity && (<p className="text-sm text-destructive mt-1">{errors.quantity.message}</p>)}
                 </Field>
 
-                <Button type="submit" className="w-full" disabled={isSubmitting}>
+                <Field>
+                  <FieldLabel htmlFor="description">Description</FieldLabel>
+                  <Textarea id="description" placeholder="Add request details" {...register("description")} className="bg-background" rows={3}/>
+                  {errors.description && (<p className="text-sm text-destructive mt-1">{errors.description.message}</p>)}
+                </Field>
+
+                <Button type="submit" className="w-full" disabled={isSubmitting || mrfOperators.length === 0}>
                   {isSubmitting ? (<>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin"/>
                       Submitting...
@@ -191,7 +229,9 @@ export default function RequestsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Request ID</TableHead>
+                  <TableHead>Assigned Operator</TableHead>
                   <TableHead>Quantity</TableHead>
+                  <TableHead>Description</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Scheduled</TableHead>
                   <TableHead>Requested On</TableHead>
@@ -204,7 +244,13 @@ export default function RequestsPage() {
                       {request.id}
                     </TableCell>
                     <TableCell className="font-medium">
+                      {request.mrfOperatorName || "-"}
+                    </TableCell>
+                    <TableCell className="font-medium">
                       {request.quantity} kg
+                    </TableCell>
+                    <TableCell className="max-w-xs truncate" title={request.description || ""}>
+                      {request.description || "-"}
                     </TableCell>
                     <TableCell>
                       <Badge variant={getStatusBadgeVariant(request.status)} className="gap-1 capitalize">

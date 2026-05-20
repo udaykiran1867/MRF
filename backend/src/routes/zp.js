@@ -131,12 +131,50 @@ router.post(
   "/mappings",
   asyncHandler(async (req, res) => {
     const payload = req.body || {};
+
+    if (!payload.gpId || !payload.mrfId) {
+      return fail(res, "gpId and mrfId are required", 400);
+    }
+
+    const [{ data: gp, error: gpError }, { data: mrf, error: mrfError }] =
+      await Promise.all([
+        supabase
+          .from("gps")
+          .select("id, gp_name")
+          .eq("id", payload.gpId)
+          .maybeSingle(),
+        supabase
+          .from("mrfs")
+          .select("id, mrf_name")
+          .eq("id", payload.mrfId)
+          .maybeSingle(),
+      ]);
+
+    if (gpError) return fail(res, gpError.message, 500);
+    if (mrfError) return fail(res, mrfError.message, 500);
+    if (!gp) return fail(res, "Selected GP not found", 404);
+    if (!mrf) return fail(res, "Selected MRF not found", 404);
+
+    const { data: existing, error: existingError } = await supabase
+      .from("gp_mrf_mappings")
+      .select("id")
+      .eq("gp_id", payload.gpId)
+      .maybeSingle();
+
+    if (existingError && existingError.code !== "PGRST116") {
+      return fail(res, existingError.message, 500);
+    }
+
+    if (existing) {
+      return fail(res, "This GP is already mapped to an MRF", 409);
+    }
+
     const row = {
       id: payload.id || `map-${Date.now()}`,
       gp_id: payload.gpId,
-      gp_name: payload.gpName,
+      gp_name: gp.gp_name || null,
       mrf_id: payload.mrfId,
-      mrf_name: payload.mrfName,
+      mrf_name: mrf.mrf_name || null,
       created_at: payload.createdAt || new Date().toISOString(),
     };
 
@@ -148,6 +186,60 @@ router.post(
 
     if (error) return fail(res, error.message, 500);
     return ok(res, data, 201);
+  }),
+);
+
+router.get(
+  "/mappings",
+  asyncHandler(async (_req, res) => {
+    const { data, error } = await supabase
+      .from("gp_mrf_mappings")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error) return fail(res, error.message, 500);
+    return ok(res, data || []);
+  }),
+);
+
+router.delete(
+  "/mappings/:mappingId",
+  asyncHandler(async (req, res) => {
+    const { mappingId } = req.params;
+
+    const { error } = await supabase
+      .from("gp_mrf_mappings")
+      .delete()
+      .eq("id", mappingId);
+
+    if (error) return fail(res, error.message, 500);
+    return ok(res, { deleted: true });
+  }),
+);
+
+router.get(
+  "/gps",
+  asyncHandler(async (_req, res) => {
+    const { data, error } = await supabase
+      .from("gps")
+      .select("id, gp_name, taluk_id, taluk_name")
+      .order("gp_name", { ascending: true });
+
+    if (error) return fail(res, error.message, 500);
+    return ok(res, data || []);
+  }),
+);
+
+router.get(
+  "/mrfs",
+  asyncHandler(async (_req, res) => {
+    const { data, error } = await supabase
+      .from("mrfs")
+      .select("id, mrf_name, taluk_id")
+      .order("mrf_name", { ascending: true });
+
+    if (error) return fail(res, error.message, 500);
+    return ok(res, data || []);
   }),
 );
 

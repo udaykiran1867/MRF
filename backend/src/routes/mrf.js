@@ -2,17 +2,46 @@ const express = require("express");
 const { supabase } = require("../config/supabase");
 const { asyncHandler } = require("../utils/async-handler");
 const { ok, fail } = require("../utils/http");
+const { listUsers } = require("../utils/user-repo");
 
 const router = express.Router();
+
+// Helper function to enrich requests with GP names from the gps table
+async function enrichRequestsWithGPNames(requests) {
+  if (!requests || requests.length === 0) return requests;
+
+  // Find requests with missing gp_name
+  const requestsWithoutName = requests.filter((r) => !r.gp_name && r.gp_id);
+  if (requestsWithoutName.length === 0) return requests;
+
+  // Fetch missing GP names
+  const gpIds = [...new Set(requestsWithoutName.map((r) => r.gp_id))];
+  const { data: gps } = await supabase
+    .from("gps")
+    .select("id, gp_name")
+    .in("id", gpIds);
+
+  const gpMap = Object.fromEntries((gps || []).map((g) => [g.id, g.gp_name]));
+
+  // Merge gp_name into requests
+  return requests.map((r) => ({
+    ...r,
+    gp_name: r.gp_name || gpMap[r.gp_id] || null,
+  }));
+}
 
 router.get(
   "/:mrfId/setup",
   asyncHandler(async (req, res) => {
     const { mrfId } = req.params;
-    const { data, error } = await supabase.from("mrfs").select("*").eq("id", mrfId).maybeSingle();
+    const { data, error } = await supabase
+      .from("mrfs")
+      .select("*")
+      .eq("id", mrfId)
+      .maybeSingle();
     if (error) return fail(res, error.message, 500);
     return ok(res, data);
-  })
+  }),
 );
 
 // Get MRF setup by user (for operator first-time login)
@@ -25,10 +54,10 @@ router.get(
       .select("*")
       .eq("created_by_user_id", userId)
       .maybeSingle();
-    
+
     if (error) return fail(res, error.message, 500);
     return ok(res, data);
-  })
+  }),
 );
 
 router.post(
@@ -59,7 +88,7 @@ router.post(
         return fail(
           res,
           "MRF setup is already complete and cannot be modified",
-          403
+          403,
         );
       }
       // If not complete, allow update
@@ -113,13 +142,12 @@ router.post(
 
     if (error) return fail(res, error.message, 500);
     return ok(res, data, 201);
-  })
+  }),
 );
 
 router.post(
   "/financials",
   asyncHandler(async (req, res) => {
-
     const payload = req.body || {};
 
     const row = {
@@ -145,12 +173,9 @@ router.post(
 
       expenses: payload.expenses || 0,
 
-      profit_loss:
-        (payload.totalRevenue || 0) -
-        (payload.expenses || 0),
+      profit_loss: (payload.totalRevenue || 0) - (payload.expenses || 0),
 
-      created_at:
-        payload.createdAt || new Date().toISOString(),
+      created_at: payload.createdAt || new Date().toISOString(),
     };
 
     const { data, error } = await supabase
@@ -162,7 +187,57 @@ router.post(
     if (error) return fail(res, error.message, 500);
 
     return ok(res, data, 201);
-  })
+  }),
+);
+
+router.get(
+  "/operator/:userId/requests",
+  asyncHandler(async (req, res) => {
+    const { userId } = req.params;
+
+    const { data: users, error: usersError } = await listUsers();
+    if (usersError) return fail(res, usersError.message, 500);
+
+    const operator = (users || []).find((user) => user.id === userId);
+    if (!operator) return fail(res, "Operator not found", 404);
+
+    const [
+      { data: assignedRequests, error: assignedError },
+      { data: legacyRequests, error: legacyError },
+    ] = await Promise.all([
+      supabase
+        .from("waste_requests")
+        .select("*")
+        .eq("mrf_operator_id", userId)
+        .order("created_at", { ascending: false }),
+      operator.mrfId
+        ? supabase
+            .from("waste_requests")
+            .select("*")
+            .eq("mrf_id", operator.mrfId)
+            .is("mrf_operator_id", null)
+            .order("created_at", { ascending: false })
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+
+    if (assignedError) return fail(res, assignedError.message, 500);
+    if (legacyError) return fail(res, legacyError.message, 500);
+
+    const mergedById = new Map();
+    [...(assignedRequests || []), ...(legacyRequests || [])].forEach(
+      (request) => {
+        mergedById.set(request.id, request);
+      },
+    );
+
+    const data = Array.from(mergedById.values()).sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    );
+
+    const enrichedData = await enrichRequestsWithGPNames(data);
+    return ok(res, enrichedData);
+  }),
 );
 
 router.get(
@@ -176,8 +251,9 @@ router.get(
       .order("created_at", { ascending: false });
 
     if (error) return fail(res, error.message, 500);
-    return ok(res, data || []);
-  })
+    const enrichedData = await enrichRequestsWithGPNames(data || []);
+    return ok(res, enrichedData);
+  }),
 );
 
 router.patch(
@@ -202,7 +278,7 @@ router.patch(
 
     if (error) return fail(res, error.message, 500);
     return ok(res, data);
-  })
+  }),
 );
 
 router.post(
@@ -220,30 +296,37 @@ router.post(
       created_at: payload.createdAt || new Date().toISOString(),
     };
 
-    const { data, error } = await supabase.from("waste_received").insert(row).select("*").single();
+    const { data, error } = await supabase
+      .from("waste_received")
+      .insert(row)
+      .select("*")
+      .single();
 
     if (error) return fail(res, error.message, 500);
     return ok(res, data, 201);
-  })
+  }),
 );
 
 router.post(
   "/vehicles",
   asyncHandler(async (req, res) => {
     const payload = req.body || {};
-    
+
     if (!payload.registrationNumber || !payload.mrfId) {
       return fail(res, "registrationNumber and mrfId are required", 400);
     }
 
-    const registrationNumber = String(payload.registrationNumber).trim().toUpperCase();
+    const registrationNumber = String(payload.registrationNumber)
+      .trim()
+      .toUpperCase();
 
     // Enforce uniqueness at API level as well (helps even if DB migration is pending).
-    const { data: existingVehicle, error: existingVehicleError } = await supabase
-      .from("vehicles")
-      .select("id")
-      .eq("registration_number", registrationNumber)
-      .maybeSingle();
+    const { data: existingVehicle, error: existingVehicleError } =
+      await supabase
+        .from("vehicles")
+        .select("id")
+        .eq("registration_number", registrationNumber)
+        .maybeSingle();
 
     if (existingVehicleError && existingVehicleError.code !== "PGRST116") {
       return fail(res, existingVehicleError.message, 500);
@@ -263,7 +346,11 @@ router.post(
       created_at: payload.createdAt || new Date().toISOString(),
     };
 
-    const { data, error } = await supabase.from("vehicles").insert(row).select("*").single();
+    const { data, error } = await supabase
+      .from("vehicles")
+      .insert(row)
+      .select("*")
+      .single();
 
     if (error) {
       if (error.code === "23505") {
@@ -272,7 +359,7 @@ router.post(
       return fail(res, error.message, 500);
     }
     return ok(res, data, 201);
-  })
+  }),
 );
 
 // Get vehicles by MRF ID
@@ -288,7 +375,7 @@ router.get(
 
     if (error) return fail(res, error.message, 500);
     return ok(res, data || []);
-  })
+  }),
 );
 
 // Update vehicle
@@ -303,12 +390,13 @@ router.patch(
       : undefined;
 
     if (registrationNumber) {
-      const { data: duplicateVehicle, error: duplicateVehicleError } = await supabase
-        .from("vehicles")
-        .select("id")
-        .eq("registration_number", registrationNumber)
-        .neq("id", vehicleId)
-        .maybeSingle();
+      const { data: duplicateVehicle, error: duplicateVehicleError } =
+        await supabase
+          .from("vehicles")
+          .select("id")
+          .eq("registration_number", registrationNumber)
+          .neq("id", vehicleId)
+          .maybeSingle();
 
       if (duplicateVehicleError && duplicateVehicleError.code !== "PGRST116") {
         return fail(res, duplicateVehicleError.message, 500);
@@ -326,7 +414,9 @@ router.patch(
     };
 
     // Remove undefined fields
-    Object.keys(updates).forEach(key => updates[key] === undefined && delete updates[key]);
+    Object.keys(updates).forEach(
+      (key) => updates[key] === undefined && delete updates[key],
+    );
 
     const { data, error } = await supabase
       .from("vehicles")
@@ -342,7 +432,7 @@ router.patch(
       return fail(res, error.message, 500);
     }
     return ok(res, data);
-  })
+  }),
 );
 
 // Delete vehicle
@@ -358,7 +448,7 @@ router.delete(
 
     if (error) return fail(res, error.message, 500);
     return ok(res, { message: "Vehicle deleted successfully" });
-  })
+  }),
 );
 
 module.exports = router;

@@ -1,12 +1,33 @@
 "use client";
+import { useEffect } from "react";
 import { Package, Truck, DollarSign, TrendingUp, Clock } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { useDataStore } from "@/lib/store";
+import { useAuthStore, useDataStore } from "@/lib/store";
 export default function MRFDashboard() {
-    const { mrfSetup, mrfVehicles, incomingRequests, wasteReceived, financialEntries } = useDataStore();
+  const { user } = useAuthStore();
+  const { mrfSetup, mrfVehicles, incomingRequests, wasteReceived, financialEntries, fetchIncomingRequests, fetchMRFSetupByUser } = useDataStore();
+
+  useEffect(() => {
+    if (mrfSetup?.id) {
+      fetchIncomingRequests(mrfSetup.id).catch(() => null);
+      return;
+    }
+
+    if (user?.id) {
+      fetchMRFSetupByUser(user.id)
+        .then((setup) => {
+          if (setup?.id) {
+            return fetchIncomingRequests(setup.id);
+          }
+          return null;
+        })
+        .catch(() => null);
+    }
+  }, [mrfSetup?.id, user?.id, fetchIncomingRequests, fetchMRFSetupByUser]);
+
     const pendingRequests = incomingRequests.filter((r) => r.status === "pending").length;
     const scheduledRequests = incomingRequests.filter((r) => r.status === "scheduled").length;
     const totalReceived = wasteReceived.reduce((acc, w) => acc + w.weighbridgeWeight, 0);
@@ -100,9 +121,15 @@ export default function MRFDashboard() {
                 {incomingRequests.slice(0, 5).map((request) => (<div key={request.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
                     <div>
                       <p className="font-medium text-sm">{request.gpName}</p>
+                      <p className="text-xs text-muted-foreground">{request.quantity} kg</p>
                       <p className="text-xs text-muted-foreground">
-                        {request.quantity} kg
+                        {request.mrfOperatorName ? `Operator: ${request.mrfOperatorName}` : "Operator: -"}
                       </p>
+                      {request.description && (
+                        <p className="max-w-xs truncate text-xs text-muted-foreground" title={request.description}>
+                          {request.description}
+                        </p>
+                      )}
                     </div>
                     <Badge variant={request.status === "pending"
                     ? "secondary"

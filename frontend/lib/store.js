@@ -69,6 +69,9 @@ function normalizeWasteRequest(request) {
     gpId: request.gp_id || request.gpId || null,
     gpName: request.gp_name || request.gpName || "",
     mrfId: request.mrf_id || request.mrfId || null,
+    mrfOperatorId: request.mrf_operator_id || request.mrfOperatorId || null,
+    mrfOperatorName: request.mrf_operator_name || request.mrfOperatorName || "",
+    description: request.description || "",
     scheduledDate: request.scheduled_date || request.scheduledDate || null,
     scheduledTime: request.scheduled_time || request.scheduledTime || null,
     vehicleId: request.vehicle_id || request.vehicleId || null,
@@ -108,6 +111,19 @@ function normalizeMRFSetup(mrf) {
     zpId: mrf.zp_id || mrf.zpId || null,
     createdAt: mrf.created_at || mrf.createdAt,
     createdByUserId: mrf.created_by_user_id || mrf.createdByUserId || null,
+  };
+}
+
+function normalizeGPMRFMapping(mapping) {
+  if (!mapping) return null;
+  return {
+    ...mapping,
+    gpId: mapping.gp_id || mapping.gpId || null,
+    gpName: mapping.gp_name || mapping.gpName || "",
+    mrfId: mapping.mrf_id || mapping.mrfId || null,
+    mrfName: mapping.mrf_name || mapping.mrfName || "",
+    createdAt:
+      mapping.created_at || mapping.createdAt || new Date().toISOString(),
   };
 }
 
@@ -208,10 +224,11 @@ export const useAuthStore = create()(
             assignedTo,
           });
           set({ isLoading: false });
-          return true;
+          return { success: true };
         } catch (error) {
           set({ isLoading: false });
-          return false;
+          const errorMsg = error?.message || "Failed to create user";
+          return { success: false, error: errorMsg };
         }
       },
       logout: () => {
@@ -230,6 +247,7 @@ const mockTaluks = [
   { id: "taluk-002", name: "Taluk B", zpId: "zp-001" },
   { id: "taluk-003", name: "Taluk C", zpId: "zp-001" },
 ];
+
 export const useDataStore = create()(
   persist(
     (set) => ({
@@ -242,12 +260,15 @@ export const useDataStore = create()(
       mrfSetup: null,
       mrfVehicles: [],
       incomingRequests: [],
+      mrfOperators: [],
       wasteReceived: [],
       financialEntries: [],
       zpSetup: null,
       users: [],
       gpMrfMappings: [],
       taluks: [],
+      gps: [],
+      mrfs: [],
       complaints: [],
       dashboardMetrics: null,
       // GP Actions
@@ -493,6 +514,17 @@ export const useDataStore = create()(
           return [];
         }
       },
+      fetchGPMrfOperators: async (gpId) => {
+        try {
+          const result = await api.getGPMrfOperators(gpId);
+          const operators = result || [];
+          set({ mrfOperators: operators });
+          return operators;
+        } catch (error) {
+          console.error("Failed to fetch GP MRF operators:", error);
+          return [];
+        }
+      },
       deleteWasteRequest: async (requestId) => {
         await api.deleteWasteRequest(requestId);
         set((state) => ({
@@ -602,6 +634,19 @@ export const useDataStore = create()(
           throw error;
         }
       },
+      fetchIncomingRequests: async (mrfId) => {
+        try {
+          const result = await api.getIncomingRequests(mrfId);
+          const incomingRequests = (result || [])
+            .map(normalizeWasteRequest)
+            .filter(Boolean);
+          set({ incomingRequests });
+          return incomingRequests;
+        } catch (error) {
+          console.error("Failed to fetch incoming requests:", error);
+          return [];
+        }
+      },
       updateRequestStatus: (id, status, scheduleData) => {
         api.updateRequestStatus(id, status, scheduleData).catch(() => null);
         set((state) => ({
@@ -666,6 +711,9 @@ export const useDataStore = create()(
           users: [],
           gpMrfMappings: [],
           taluks: [],
+          gps: [],
+          mrfs: [],
+          mrfOperators: [],
           complaints: [],
           dashboardMetrics: null,
         });
@@ -719,6 +767,26 @@ export const useDataStore = create()(
           return null;
         }
       },
+      fetchGPs: async () => {
+        try {
+          const result = await api.getGPs();
+          set({ gps: result || [] });
+          return result || [];
+        } catch (error) {
+          set({ gps: [] });
+          return [];
+        }
+      },
+      fetchMRFs: async () => {
+        try {
+          const result = await api.getMRFs();
+          set({ mrfs: result || [] });
+          return result || [];
+        } catch (error) {
+          set({ mrfs: [] });
+          return [];
+        }
+      },
       fetchDashboardMetrics: async () => {
         try {
           const result = await api.getDashboardMetrics();
@@ -728,9 +796,36 @@ export const useDataStore = create()(
           return null;
         }
       },
-      addGPMRFMapping: (mapping) => {
-        api.createGPMRFMapping(mapping).catch(() => null);
-        set((state) => ({ gpMrfMappings: [...state.gpMrfMappings, mapping] }));
+      fetchGPMRFMappings: async () => {
+        try {
+          const result = await api.getGPMRFMappings();
+          const mappings = (result || [])
+            .map(normalizeGPMRFMapping)
+            .filter(Boolean);
+          set({ gpMrfMappings: mappings });
+          return mappings;
+        } catch (error) {
+          set({ gpMrfMappings: [] });
+          return [];
+        }
+      },
+      addGPMRFMapping: async (mapping) => {
+        const result = await api.createGPMRFMapping(mapping);
+        const savedMapping = normalizeGPMRFMapping(result);
+        if (!savedMapping) {
+          throw new Error("Mapping was not created");
+        }
+        set((state) => ({
+          gpMrfMappings: [savedMapping, ...state.gpMrfMappings],
+        }));
+        return savedMapping;
+      },
+      deleteGPMRFMapping: async (mappingId) => {
+        await api.deleteGPMRFMapping(mappingId);
+        set((state) => ({
+          gpMrfMappings: state.gpMrfMappings.filter((m) => m.id !== mappingId),
+        }));
+        return true;
       },
       // Complaint Actions
       fetchComplaints: async () => {
