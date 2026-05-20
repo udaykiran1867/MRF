@@ -1,4 +1,5 @@
 "use client";
+import { useEffect } from "react";
 import { Package, Check, X, Clock, CheckCircle, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -6,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Empty } from "@/components/ui/empty";
-import { useDataStore } from "@/lib/store";
+import { useAuthStore, useDataStore } from "@/lib/store";
 function getStatusBadgeVariant(status) {
     switch (status) {
         case "pending":
@@ -24,7 +25,27 @@ function getStatusBadgeVariant(status) {
     }
 }
 export default function MRFRequestsPage() {
-    const { incomingRequests, updateRequestStatus } = useDataStore();
+  const { user } = useAuthStore();
+  const { mrfSetup, incomingRequests, updateRequestStatus, fetchIncomingRequests, fetchMRFSetupByUser } = useDataStore();
+
+  useEffect(() => {
+    if (mrfSetup?.id) {
+      fetchIncomingRequests(mrfSetup.id).catch(() => null);
+      return;
+    }
+
+    if (user?.id) {
+      fetchMRFSetupByUser(user.id)
+        .then((setup) => {
+          if (setup?.id) {
+            return fetchIncomingRequests(setup.id);
+          }
+          return null;
+        })
+        .catch(() => null);
+    }
+  }, [mrfSetup?.id, user?.id, fetchIncomingRequests, fetchMRFSetupByUser]);
+
     const handleAccept = (id) => {
         updateRequestStatus(id, "accepted");
         toast.success("Request accepted!");
@@ -104,7 +125,9 @@ export default function MRFRequestsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>GP Name</TableHead>
+                  <TableHead>Assigned Operator</TableHead>
                   <TableHead>Quantity</TableHead>
+                  <TableHead>Description</TableHead>
                   <TableHead>Requested On</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -112,7 +135,20 @@ export default function MRFRequestsPage() {
               <TableBody>
                 {pendingRequests.map((request) => (<TableRow key={request.id}>
                     <TableCell className="font-medium">{request.gpName}</TableCell>
+                    <TableCell>
+                      <div className="flex flex-col">
+                        <span className="font-medium text-foreground">
+                          {request.mrfOperatorName || "Unassigned"}
+                        </span>
+                        {request.mrfName && (
+                          <span className="text-xs text-muted-foreground">{request.mrfName}</span>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell>{request.quantity} kg</TableCell>
+                    <TableCell className="max-w-xs truncate" title={request.description || ""}>
+                      {request.description || "-"}
+                    </TableCell>
                     <TableCell className="text-muted-foreground">
                       {new Date(request.createdAt).toLocaleDateString()}
                     </TableCell>
@@ -147,7 +183,9 @@ export default function MRFRequestsPage() {
                 <TableRow>
                   <TableHead>Request ID</TableHead>
                   <TableHead>GP Name</TableHead>
+                  <TableHead>Assigned Operator</TableHead>
                   <TableHead>Quantity</TableHead>
+                  <TableHead>Description</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Scheduled</TableHead>
                   <TableHead>Requested On</TableHead>
@@ -159,7 +197,11 @@ export default function MRFRequestsPage() {
                       {request.id}
                     </TableCell>
                     <TableCell className="font-medium">{request.gpName}</TableCell>
+                    <TableCell>{request.mrfOperatorName || "-"}</TableCell>
                     <TableCell>{request.quantity} kg</TableCell>
+                    <TableCell className="max-w-xs truncate" title={request.description || ""}>
+                      {request.description || "-"}
+                    </TableCell>
                     <TableCell>
                       <Badge variant={getStatusBadgeVariant(request.status)} className="capitalize">
                         {request.status}

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -13,14 +13,34 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Empty } from "@/components/ui/empty";
-import { useDataStore } from "@/lib/store";
+import { useAuthStore, useDataStore } from "@/lib/store";
 const receivedSchema = z.object({
     requestId: z.string().min(1, "Please select a request"),
     weighbridgeWeight: z.coerce.number().min(1, "Weight must be at least 1 kg"),
 });
 export default function WasteReceivedPage() {
-    const { incomingRequests, wasteReceived, addWasteReceived, updateRequestStatus, mrfSetup } = useDataStore();
+  const { user } = useAuthStore();
+  const { incomingRequests, wasteReceived, addWasteReceived, updateRequestStatus, mrfSetup, fetchIncomingRequests, fetchMRFSetupByUser } = useDataStore();
     const [isOpen, setIsOpen] = useState(false);
+
+  useEffect(() => {
+    if (mrfSetup?.id) {
+      fetchIncomingRequests(mrfSetup.id).catch(() => null);
+      return;
+    }
+
+    if (user?.id) {
+      fetchMRFSetupByUser(user.id)
+        .then((setup) => {
+          if (setup?.id) {
+            return fetchIncomingRequests(setup.id);
+          }
+          return null;
+        })
+        .catch(() => null);
+    }
+  }, [mrfSetup?.id, user?.id, fetchIncomingRequests, fetchMRFSetupByUser]);
+
     const scheduledRequests = incomingRequests.filter((r) => r.status === "scheduled");
     const { register, handleSubmit, setValue, reset, formState: { errors, isSubmitting }, } = useForm({
         resolver: zodResolver(receivedSchema),
@@ -34,6 +54,9 @@ export default function WasteReceivedPage() {
             requestId: data.requestId,
             gpId: request?.gpId || "",
             gpName: request?.gpName || "",
+        mrfOperatorName: request?.mrfOperatorName || "",
+        requestedQuantity: request?.quantity || 0,
+        requestDescription: request?.description || "",
             weighbridgeWeight: data.weighbridgeWeight,
             receivedDate: new Date().toISOString(),
             createdAt: new Date().toISOString(),
@@ -77,6 +100,7 @@ export default function WasteReceivedPage() {
                     <SelectContent>
                       {scheduledRequests.map((request) => (<SelectItem key={request.id} value={request.id}>
                           {request.gpName} - {request.quantity} kg
+                          {request.mrfOperatorName ? ` | ${request.mrfOperatorName}` : ""}
                         </SelectItem>))}
                     </SelectContent>
                   </Select>
@@ -142,16 +166,24 @@ export default function WasteReceivedPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>GP Name</TableHead>
+                  <TableHead>Assigned Operator</TableHead>
                   <TableHead>Request ID</TableHead>
+                  <TableHead>Requested Qty</TableHead>
                   <TableHead>Weighbridge Weight</TableHead>
+                  <TableHead>Description</TableHead>
                   <TableHead>Received Date</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {wasteReceived.map((entry) => (<TableRow key={entry.id}>
                     <TableCell className="font-medium">{entry.gpName}</TableCell>
+                    <TableCell>{entry.mrfOperatorName || "-"}</TableCell>
                     <TableCell className="font-mono text-sm">{entry.requestId}</TableCell>
+                    <TableCell>{entry.requestedQuantity ? `${entry.requestedQuantity} kg` : "-"}</TableCell>
                     <TableCell>{entry.weighbridgeWeight} kg</TableCell>
+                    <TableCell className="max-w-xs truncate" title={entry.requestDescription || ""}>
+                      {entry.requestDescription || "-"}
+                    </TableCell>
                     <TableCell className="text-muted-foreground">
                       {new Date(entry.receivedDate).toLocaleDateString()}
                     </TableCell>

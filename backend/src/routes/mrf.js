@@ -2,6 +2,7 @@ const express = require("express");
 const { supabase } = require("../config/supabase");
 const { asyncHandler } = require("../utils/async-handler");
 const { ok, fail } = require("../utils/http");
+const { listUsers } = require("../utils/user-repo");
 
 const router = express.Router();
 
@@ -113,6 +114,49 @@ router.post(
 
     if (error) return fail(res, error.message, 500);
     return ok(res, data, 201);
+  })
+);
+
+router.get(
+  "/operator/:userId/requests",
+  asyncHandler(async (req, res) => {
+    const { userId } = req.params;
+
+    const { data: users, error: usersError } = await listUsers();
+    if (usersError) return fail(res, usersError.message, 500);
+
+    const operator = (users || []).find((user) => user.id === userId);
+    if (!operator) return fail(res, "Operator not found", 404);
+
+    const [{ data: assignedRequests, error: assignedError }, { data: legacyRequests, error: legacyError }] = await Promise.all([
+      supabase
+        .from("waste_requests")
+        .select("*")
+        .eq("mrf_operator_id", userId)
+        .order("created_at", { ascending: false }),
+      operator.mrfId
+        ? supabase
+            .from("waste_requests")
+            .select("*")
+            .eq("mrf_id", operator.mrfId)
+            .is("mrf_operator_id", null)
+            .order("created_at", { ascending: false })
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+
+    if (assignedError) return fail(res, assignedError.message, 500);
+    if (legacyError) return fail(res, legacyError.message, 500);
+
+    const mergedById = new Map();
+    [...(assignedRequests || []), ...(legacyRequests || [])].forEach((request) => {
+      mergedById.set(request.id, request);
+    });
+
+    const data = Array.from(mergedById.values()).sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+
+    return ok(res, data);
   })
 );
 

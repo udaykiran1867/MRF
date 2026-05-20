@@ -65,6 +65,9 @@ function normalizeWasteRequest(request) {
         gpId: request.gp_id || request.gpId || null,
         gpName: request.gp_name || request.gpName || "",
         mrfId: request.mrf_id || request.mrfId || null,
+        mrfOperatorId: request.mrf_operator_id || request.mrfOperatorId || null,
+        mrfOperatorName: request.mrf_operator_name || request.mrfOperatorName || "",
+        description: request.description || "",
         scheduledDate: request.scheduled_date || request.scheduledDate || null,
         scheduledTime: request.scheduled_time || request.scheduledTime || null,
         vehicleId: request.vehicle_id || request.vehicleId || null,
@@ -128,7 +131,7 @@ export const useAuthStore = create()(persist((set) => ({
                         }).catch(() => null);
                     }
                 }
-                else if (result.user.role === 'mrf_operator') {
+                else if (result.user.role === 'mrf' || result.user.role === 'mrf_operator') {
                     if (result.user.mrfId) {
                         useDataStore.getState()?.fetchMRFSetup?.(result.user.mrfId).catch(() => null);
                     }
@@ -142,6 +145,12 @@ export const useAuthStore = create()(persist((set) => ({
                                 }).catch(() => null);
                             }
                         }).catch(() => null);
+                    }
+                }
+                if (result.user.role === "mrf" || result.user.role === "mrf_operator") {
+                    useDataStore.getState()?.fetchIncomingRequestsForOperator?.(result.user.id).catch(() => null);
+                    if (result.user.mrfId) {
+                        useDataStore.getState()?.fetchMRFVehicles?.(result.user.mrfId).catch(() => null);
                     }
                 }
                 return true;
@@ -194,6 +203,7 @@ export const useDataStore = create()(persist((set) => ({
     mrfSetup: null,
     mrfVehicles: [],
     incomingRequests: [],
+    mrfOperators: [],
     wasteReceived: [],
     financialEntries: [],
     zpSetup: null,
@@ -363,10 +373,19 @@ export const useDataStore = create()(persist((set) => ({
         if (savedRequest) {
             set((state) => ({
                 wasteRequests: [savedRequest, ...state.wasteRequests],
-                incomingRequests: [savedRequest, ...state.incomingRequests],
             }));
         }
         return savedRequest;
+    },
+    fetchGPMrfOperators: async (gpId) => {
+        try {
+            const result = await api.getGPMrfOperators(gpId);
+            set({ mrfOperators: result || [] });
+            return result || [];
+        } catch (error) {
+            set({ mrfOperators: [] });
+            return [];
+        }
     },
     fetchWasteRequests: async (gpId) => {
         try {
@@ -447,6 +466,28 @@ export const useDataStore = create()(persist((set) => ({
             return normalized;
         } catch (error) {
             console.error("Failed to fetch MRF vehicles:", error);
+            return [];
+        }
+    },
+    fetchIncomingRequests: async (mrfId) => {
+        try {
+            const result = await api.getIncomingRequests(mrfId);
+            const normalized = (result || []).map(normalizeWasteRequest).filter(Boolean);
+            set({ incomingRequests: normalized });
+            return normalized;
+        } catch (error) {
+            set({ incomingRequests: [] });
+            return [];
+        }
+    },
+    fetchIncomingRequestsForOperator: async (userId) => {
+        try {
+            const result = await api.getOperatorIncomingRequests(userId);
+            const normalized = (result || []).map(normalizeWasteRequest).filter(Boolean);
+            set({ incomingRequests: normalized });
+            return normalized;
+        } catch (error) {
+            set({ incomingRequests: [] });
             return [];
         }
     },
@@ -541,6 +582,7 @@ export const useDataStore = create()(persist((set) => ({
             taluks: [],
             complaints: [],
             dashboardMetrics: null,
+            mrfOperators: [],
         });
     },
     createUser: async (user) => {

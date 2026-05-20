@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -14,16 +14,36 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Empty } from "@/components/ui/empty";
-import { useDataStore } from "@/lib/store";
+import { useAuthStore, useDataStore } from "@/lib/store";
 const scheduleSchema = z.object({
     date: z.string().min(1, "Please select a date"),
     time: z.string().min(1, "Please select a time"),
     vehicleId: z.string().min(1, "Please select a vehicle"),
 });
 export default function SchedulingPage() {
-    const { incomingRequests, mrfVehicles, updateRequestStatus } = useDataStore();
+  const { user } = useAuthStore();
+  const { mrfSetup, incomingRequests, mrfVehicles, updateRequestStatus, fetchIncomingRequests, fetchMRFSetupByUser } = useDataStore();
     const [selectedRequest, setSelectedRequest] = useState(null);
     const [isOpen, setIsOpen] = useState(false);
+
+  useEffect(() => {
+    if (mrfSetup?.id) {
+      fetchIncomingRequests(mrfSetup.id).catch(() => null);
+      return;
+    }
+
+    if (user?.id) {
+      fetchMRFSetupByUser(user.id)
+        .then((setup) => {
+          if (setup?.id) {
+            return fetchIncomingRequests(setup.id);
+          }
+          return null;
+        })
+        .catch(() => null);
+    }
+  }, [mrfSetup?.id, user?.id, fetchIncomingRequests, fetchMRFSetupByUser]);
+
     const acceptedRequests = incomingRequests.filter((r) => r.status === "accepted");
     const scheduledRequests = incomingRequests.filter((r) => r.status === "scheduled");
     const { register, handleSubmit, setValue, reset, formState: { errors, isSubmitting }, } = useForm({
@@ -181,6 +201,39 @@ export default function SchedulingPage() {
               {selectedRequest && (<>Schedule pickup for {selectedRequest.gpName} ({selectedRequest.quantity} kg)</>)}
             </DialogDescription>
           </DialogHeader>
+          {selectedRequest && (
+            <div className="rounded-lg border border-border/50 bg-muted/30 p-4 text-sm">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <p className="text-muted-foreground">Assigned Operator</p>
+                  <p className="font-medium text-foreground">
+                    {selectedRequest.mrfOperatorName || "Unassigned"}
+                  </p>
+                  {selectedRequest.mrfName && (
+                    <p className="text-xs text-muted-foreground">{selectedRequest.mrfName}</p>
+                  )}
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Request ID</p>
+                  <p className="font-mono text-foreground">{selectedRequest.id}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">GP Name</p>
+                  <p className="font-medium text-foreground">{selectedRequest.gpName}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Quantity</p>
+                  <p className="font-medium text-foreground">{selectedRequest.quantity} kg</p>
+                </div>
+              </div>
+              {selectedRequest.description && (
+                <div className="mt-3 border-t border-border/50 pt-3">
+                  <p className="text-muted-foreground">Description</p>
+                  <p className="mt-1 text-foreground">{selectedRequest.description}</p>
+                </div>
+              )}
+            </div>
+          )}
           <form onSubmit={handleSubmit(onSubmit)}>
             <FieldGroup>
               <Field>
@@ -202,7 +255,7 @@ export default function SchedulingPage() {
                     <SelectValue placeholder="Select vehicle"/>
                   </SelectTrigger>
                   <SelectContent>
-                    {mrfVehicles.length === 0 ? (<SelectItem value="" disabled>
+                    {mrfVehicles.length === 0 ? (<SelectItem value="no-vehicles" disabled>
                         No vehicles available
                       </SelectItem>) : (mrfVehicles.map((vehicle) => (<SelectItem key={vehicle.id} value={vehicle.id}>
                           <span className="flex items-center gap-2">

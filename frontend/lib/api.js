@@ -113,6 +113,9 @@ class ApiService {
             body: JSON.stringify(data),
         });
     }
+    async getGPMrfOperators(gpId) {
+        return this.request(`/gp/${gpId}/mrf-operators`);
+    }
     async getGPWasteRequests(gpId) {
         return this.request(`/gp/${gpId}/requests`);
     }
@@ -136,6 +139,9 @@ class ApiService {
     }
     async getIncomingRequests(mrfId) {
         return this.request(`/mrf/${mrfId}/requests`);
+    }
+    async getOperatorIncomingRequests(userId) {
+        return this.request(`/mrf/operator/${userId}/requests`);
     }
     async updateRequestStatus(requestId, status, data) {
         return this.request(`/mrf/requests/${requestId}`, {
