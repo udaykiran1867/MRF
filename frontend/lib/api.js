@@ -175,11 +175,28 @@ class ApiService {
       body: JSON.stringify(data),
     });
   }
+  async getWasteReceived(mrfId) {
+    return this.request(`/mrf/${mrfId}/received`);
+  }
   async saveFinancialEntry(data) {
     return this.request("/mrf/financials", {
       method: "POST",
       body: JSON.stringify(data),
     });
+  }
+  async updateFinancialEntry(entryId, data) {
+    return this.request(`/mrf/financials/${entryId}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+  }
+  async deleteFinancialEntry(entryId) {
+    return this.request(`/mrf/financials/${entryId}`, {
+      method: "DELETE",
+    });
+  }
+  async getFinancialEntries(mrfId) {
+    return this.request(`/mrf/${mrfId}/financials`);
   }
   // ZP endpoints
   async getZPSetup(zpId) {
@@ -240,8 +257,37 @@ class ApiService {
       body: JSON.stringify(data),
     });
   }
+  async updateTaluk(talukId, data) {
+    return this.request(`/zp/taluks/${talukId}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+  }
+  async deleteTaluk(talukId) {
+    return this.request(`/zp/taluks/${talukId}`, {
+      method: "DELETE",
+    });
+  }
   async getDashboardMetrics() {
     return this.request("/zp/dashboard");
+  }
+  async getFinancialReport(params = {}) {
+    const searchParams = new URLSearchParams();
+
+    if (params.talukIds?.length) {
+      searchParams.set("talukIds", params.talukIds.join(","));
+    }
+
+    if (params.dateFrom) {
+      searchParams.set("dateFrom", params.dateFrom);
+    }
+
+    if (params.dateTo) {
+      searchParams.set("dateTo", params.dateTo);
+    }
+
+    const query = searchParams.toString();
+    return this.request(`/zp/reports/financials${query ? `?${query}` : ""}`);
   }
   // Complaint endpoints
   async getComplaints() {

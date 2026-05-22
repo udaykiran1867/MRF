@@ -19,6 +19,12 @@ function isMissingTableError(error) {
   );
 }
 
+function normalizeTalukIdList(value) {
+  if (!value) return [];
+  const rawValues = Array.isArray(value) ? value : String(value).split(",");
+  return rawValues.map((entry) => String(entry || "").trim()).filter(Boolean);
+}
+
 const router = express.Router();
 
 router.get(
@@ -124,6 +130,51 @@ router.post(
       .single();
     if (error) return fail(res, error.message, 500);
     return ok(res, data, 201);
+  }),
+);
+
+router.patch(
+  "/taluks/:talukId",
+  asyncHandler(async (req, res) => {
+    const { talukId } = req.params;
+    const payload = req.body || {};
+    const updates = {};
+
+    if (payload.talukName !== undefined) {
+      updates.taluk_name = payload.talukName;
+      updates.name = payload.talukName;
+    }
+    if (payload.contact !== undefined) updates.contact = payload.contact;
+    if (payload.households !== undefined)
+      updates.households = payload.households;
+    if (payload.shops !== undefined) updates.shops = payload.shops;
+    if (payload.institutions !== undefined)
+      updates.institutions = payload.institutions;
+    if (payload.swmSheds !== undefined) updates.swm_sheds = payload.swmSheds;
+    if (payload.vehiclesCount !== undefined)
+      updates.vehicles_count = payload.vehiclesCount;
+
+    const { data, error } = await supabase
+      .from("taluks")
+      .update(updates)
+      .eq("id", talukId)
+      .select("*")
+      .single();
+
+    if (error) return fail(res, error.message, 500);
+    return ok(res, data, 200);
+  }),
+);
+
+router.delete(
+  "/taluks/:talukId",
+  asyncHandler(async (req, res) => {
+    const { talukId } = req.params;
+
+    const { error } = await supabase.from("taluks").delete().eq("id", talukId);
+
+    if (error) return fail(res, error.message, 500);
+    return ok(res, { deleted: true });
   }),
 );
 
@@ -271,7 +322,7 @@ router.delete(
 router.get(
   "/dashboard",
   asyncHandler(async (req, res) => {
-    const [taluksQ, gpsQ, wasteQ, finQ, wasteReceivedQ, swmShedsQ] =
+    const [taluksQ, gpsQ, wasteQ, finQ, wasteReceivedQ, swmShedsQ, vehiclesQ] =
       await Promise.all([
         supabase
           .from("taluks")
@@ -287,6 +338,7 @@ router.get(
           ),
         supabase.from("waste_received").select("weighbridge_weight"),
         supabase.from("swm_sheds").select("id", { count: "exact", head: true }),
+        supabase.from("vehicles").select("registration_number, gp_id, mrf_id"),
       ]);
 
     if (taluksQ.error && !isMissingTableError(taluksQ.error)) {
@@ -319,12 +371,18 @@ router.get(
         error: swmShedsQ.error.message,
       });
     }
+    if (vehiclesQ && vehiclesQ.error && !isMissingTableError(vehiclesQ.error)) {
+      return fail(res, "Failed to load vehicles", 500, {
+        error: vehiclesQ.error.message,
+      });
+    }
 
     const taluks = taluksQ.data || [];
     const gps = gpsQ.data || [];
     const waste = wasteQ.data || [];
     const financials = finQ.data || [];
     const receivedWaste = wasteReceivedQ.data || [];
+    const vehicleRows = (vehiclesQ && vehiclesQ.data) || [];
 
     const totalPlasticSold = financials.reduce(
       (s, r) => s + Number(r.plastic_sold || 0),
@@ -347,6 +405,17 @@ router.get(
       0,
     );
     const totalWasteHandled = totalOtherNonBiodegradableWaste;
+
+    // Compute unique vehicle count across GP and MRF vehicles by normalizing registration numbers
+    const uniqueRegSet = new Set();
+    for (const v of vehicleRows) {
+      if (!v || (!v.gp_id && !v.mrf_id) || !v.registration_number) continue;
+      const reg = String(v.registration_number || "")
+        .trim()
+        .toUpperCase();
+      if (reg) uniqueRegSet.add(reg);
+    }
+    const totalUniqueVehicles = uniqueRegSet.size;
 
     const monthlyBuckets = {};
     for (const row of financials) {
@@ -379,6 +448,7 @@ router.get(
         (s, r) => s + Number(r.vehicles_count || 0),
         0,
       ),
+      totalUniqueVehicles,
       totalSwmSheds: swmShedsQ.count || 0,
       totalWetWaste: waste.reduce((s, r) => s + Number(r.wet_waste || 0), 0),
       totalDryWaste: waste.reduce((s, r) => s + Number(r.dry_waste || 0), 0),
@@ -404,6 +474,148 @@ router.get(
     };
 
     return ok(res, metrics);
+  }),
+);
+
+router.get(
+  "/reports/financials",
+  asyncHandler(async (req, res) => {
+    const selectedTalukIds = normalizeTalukIdList(
+      req.query.talukIds || req.query.talukId,
+    );
+    const dateFrom = req.query.dateFrom || null;
+    const dateTo = req.query.dateTo || null;
+
+    const [taluksQ, mrfsQ, financialsQ] = await Promise.all([
+      supabase
+        .from("taluks")
+        .select("id, taluk_name, name, contact")
+        .order("taluk_name", { ascending: true }),
+      supabase
+        .from("mrfs")
+        .select("id, mrf_name, taluk_id")
+        .order("mrf_name", { ascending: true }),
+      supabase
+        .from("financial_entries")
+        .select(
+          "id, mrf_id, date, total_revenue, expenses, profit_loss, created_at",
+        )
+        .order("date", { ascending: true }),
+    ]);
+
+    if (taluksQ.error && !isMissingTableError(taluksQ.error)) {
+      return fail(res, "Failed to load taluks for report", 500, {
+        error: taluksQ.error.message,
+      });
+    }
+    if (mrfsQ.error && !isMissingTableError(mrfsQ.error)) {
+      return fail(res, "Failed to load MRFs for report", 500, {
+        error: mrfsQ.error.message,
+      });
+    }
+    if (financialsQ.error && !isMissingTableError(financialsQ.error)) {
+      return fail(res, "Failed to load financial entries for report", 500, {
+        error: financialsQ.error.message,
+      });
+    }
+
+    const taluks = taluksQ.data || [];
+    const mrfs = mrfsQ.data || [];
+    const financials = financialsQ.data || [];
+    const mrfById = new Map(mrfs.map((mrf) => [mrf.id, mrf]));
+    const talukById = new Map(taluks.map((taluk) => [taluk.id, taluk]));
+
+    const filteredEntries = financials
+      .map((row) => {
+        const mrf = mrfById.get(row.mrf_id);
+        const talukId = mrf?.taluk_id || null;
+        const taluk = talukId ? talukById.get(talukId) : null;
+        return {
+          ...row,
+          talukId,
+          talukName: taluk?.taluk_name || taluk?.name || talukId || "-",
+          mrfName: mrf?.mrf_name || row.mrf_id || "-",
+        };
+      })
+      .filter((row) => {
+        if (
+          selectedTalukIds.length > 0 &&
+          (!row.talukId || !selectedTalukIds.includes(String(row.talukId)))
+        ) {
+          return false;
+        }
+
+        if (dateFrom && row.date && String(row.date) < String(dateFrom)) {
+          return false;
+        }
+
+        if (dateTo && row.date && String(row.date) > String(dateTo)) {
+          return false;
+        }
+
+        return true;
+      });
+
+    const selectedTaluks =
+      selectedTalukIds.length > 0
+        ? selectedTalukIds
+            .map((talukId) => talukById.get(talukId))
+            .filter(Boolean)
+            .map((taluk) => ({
+              id: taluk.id,
+              talukName: taluk.taluk_name || taluk.name || taluk.id,
+            }))
+        : taluks.map((taluk) => ({
+            id: taluk.id,
+            talukName: taluk.taluk_name || taluk.name || taluk.id,
+          }));
+
+    const talukTotals = new Map();
+    for (const entry of filteredEntries) {
+      const key = entry.talukId || "unassigned";
+      const current = talukTotals.get(key) || {
+        talukId: entry.talukId || null,
+        talukName: entry.talukName || "Unassigned",
+        entryCount: 0,
+        totalRevenue: 0,
+        totalExpenses: 0,
+        totalProfitLoss: 0,
+      };
+
+      current.entryCount += 1;
+      current.totalRevenue += Number(entry.total_revenue || 0);
+      current.totalExpenses += Number(entry.expenses || 0);
+      current.totalProfitLoss += Number(entry.profit_loss || 0);
+      talukTotals.set(key, current);
+    }
+
+    const summary = filteredEntries.reduce(
+      (acc, entry) => {
+        acc.totalRevenue += Number(entry.total_revenue || 0);
+        acc.totalExpenses += Number(entry.expenses || 0);
+        acc.totalProfitLoss += Number(entry.profit_loss || 0);
+        return acc;
+      },
+      {
+        totalRevenue: 0,
+        totalExpenses: 0,
+        totalProfitLoss: 0,
+      },
+    );
+
+    return ok(res, {
+      filters: {
+        talukIds: selectedTalukIds,
+        dateFrom,
+        dateTo,
+      },
+      selectedTaluks,
+      entries: filteredEntries,
+      talukBreakdown: Array.from(talukTotals.values()).sort((a, b) =>
+        a.talukName.localeCompare(b.talukName),
+      ),
+      summary,
+    });
   }),
 );
 

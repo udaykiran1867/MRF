@@ -80,6 +80,49 @@ function normalizeWasteRequest(request) {
   };
 }
 
+function normalizeWasteReceived(received) {
+  if (!received) return null;
+  return {
+    ...received,
+    mrfId: received.mrf_id || received.mrfId || null,
+    requestId: received.request_id || received.requestId || null,
+    gpId: received.gp_id || received.gpId || null,
+    gpName: received.gp_name || received.gpName || "",
+    mrfOperatorName:
+      received.mrf_operator_name || received.mrfOperatorName || "",
+    requestedQuantity:
+      received.requested_quantity ?? received.requestedQuantity ?? 0,
+    requestDescription:
+      received.request_description || received.requestDescription || "",
+    weighbridgeWeight:
+      received.weighbridge_weight ?? received.weighbridgeWeight ?? 0,
+    receivedDate: received.received_date || received.receivedDate || null,
+    createdAt:
+      received.created_at || received.createdAt || new Date().toISOString(),
+  };
+}
+
+function normalizeFinancialEntry(entry) {
+  if (!entry) return null;
+  return {
+    ...entry,
+    mrfId: entry.mrf_id || entry.mrfId || null,
+    date: entry.date || "",
+    plasticSold: entry.plastic_sold ?? entry.plasticSold ?? 0,
+    plasticRevenue: entry.plastic_revenue ?? entry.plasticRevenue ?? 0,
+    rdf: entry.rdf ?? 0,
+    rdfRevenue: entry.rdf_revenue ?? entry.rdfRevenue ?? 0,
+    roadUsage: entry.road_usage ?? entry.roadUsage ?? 0,
+    roadUsageRevenue: entry.road_usage_revenue ?? entry.roadUsageRevenue ?? 0,
+    otherWaste: entry.other_waste ?? entry.otherWaste ?? 0,
+    otherRevenue: entry.other_revenue ?? entry.otherRevenue ?? 0,
+    totalRevenue: entry.total_revenue ?? entry.totalRevenue ?? 0,
+    expenses: entry.expenses ?? 0,
+    profitLoss: entry.profit_loss ?? entry.profitLoss ?? 0,
+    createdAt: entry.created_at || entry.createdAt || new Date().toISOString(),
+  };
+}
+
 function normalizeComplaint(complaint) {
   if (!complaint) return null;
   return {
@@ -271,6 +314,7 @@ export const useDataStore = create()(
       mrfs: [],
       complaints: [],
       dashboardMetrics: null,
+      totalUniqueVehicles: 0,
       // GP Actions
       setGPSetup: async (setup) => {
         try {
@@ -647,6 +691,32 @@ export const useDataStore = create()(
           return [];
         }
       },
+      fetchWasteReceived: async (mrfId) => {
+        try {
+          const result = await api.getWasteReceived(mrfId);
+          const wasteReceived = (result || [])
+            .map(normalizeWasteReceived)
+            .filter(Boolean);
+          set({ wasteReceived });
+          return wasteReceived;
+        } catch (error) {
+          console.error("Failed to fetch received waste:", error);
+          return [];
+        }
+      },
+      fetchFinancialEntries: async (mrfId) => {
+        try {
+          const result = await api.getFinancialEntries(mrfId);
+          const financialEntries = (result || [])
+            .map(normalizeFinancialEntry)
+            .filter(Boolean);
+          set({ financialEntries });
+          return financialEntries;
+        } catch (error) {
+          console.error("Failed to fetch financial entries:", error);
+          return [];
+        }
+      },
       updateRequestStatus: (id, status, scheduleData) => {
         api.updateRequestStatus(id, status, scheduleData).catch(() => null);
         set((state) => ({
@@ -679,16 +749,76 @@ export const useDataStore = create()(
         }));
       },
       addWasteReceived: (received) => {
-        api.saveWasteReceived(received).catch(() => null);
-        set((state) => ({
-          wasteReceived: [...state.wasteReceived, received],
-        }));
+        const normalizedReceived = normalizeWasteReceived(received);
+        api
+          .saveWasteReceived(received)
+          .then((result) => {
+            const savedReceived = normalizeWasteReceived(result);
+            if (savedReceived) {
+              set((state) => ({
+                wasteReceived: state.wasteReceived.some(
+                  (item) => item.id === savedReceived.id,
+                )
+                  ? state.wasteReceived.map((item) =>
+                      item.id === savedReceived.id ? savedReceived : item,
+                    )
+                  : [...state.wasteReceived, savedReceived],
+              }));
+            }
+          })
+          .catch(() => null);
+        if (normalizedReceived) {
+          set((state) => ({
+            wasteReceived: [...state.wasteReceived, normalizedReceived],
+          }));
+        }
       },
-      addFinancialEntry: (entry) => {
-        api.saveFinancialEntry(entry).catch(() => null);
+      addFinancialEntry: async (entry) => {
+        const result = await api.saveFinancialEntry(entry);
+        const savedEntry = normalizeFinancialEntry(result);
+        const fallbackEntry = normalizeFinancialEntry(entry);
+
+        if (savedEntry) {
+          set((state) => ({
+            financialEntries: state.financialEntries.some(
+              (item) => item.id === savedEntry.id,
+            )
+              ? state.financialEntries.map((item) =>
+                  item.id === savedEntry.id ? savedEntry : item,
+                )
+              : [...state.financialEntries, savedEntry],
+          }));
+          return savedEntry;
+        }
+
+        if (fallbackEntry) {
+          set((state) => ({
+            financialEntries: [...state.financialEntries, fallbackEntry],
+          }));
+        }
+
+        return fallbackEntry;
+      },
+      updateFinancialEntry: async (entryId, updates) => {
+        const result = await api.updateFinancialEntry(entryId, updates);
+        const normalizedEntry = normalizeFinancialEntry(result);
+        if (normalizedEntry) {
+          set((state) => ({
+            financialEntries: state.financialEntries.map((entry) =>
+              entry.id === entryId ? normalizedEntry : entry,
+            ),
+          }));
+        }
+        return normalizedEntry;
+      },
+      deleteFinancialEntry: async (entryId) => {
+        await api.deleteFinancialEntry(entryId);
         set((state) => ({
-          financialEntries: [...state.financialEntries, entry],
+          financialEntries: state.financialEntries.filter(
+            (entry) => entry.id !== entryId,
+          ),
         }));
+        return true;
       },
       // ZP Actions
       setZPSetup: (setup) => {
@@ -767,6 +897,32 @@ export const useDataStore = create()(
           return null;
         }
       },
+      updateTaluk: async (talukId, updates) => {
+        try {
+          const result = await api.updateTaluk(talukId, updates);
+          if (result) {
+            set((state) => ({
+              taluks: state.taluks.map((taluk) =>
+                taluk.id === talukId ? result : taluk,
+              ),
+            }));
+          }
+          return result;
+        } catch (error) {
+          return null;
+        }
+      },
+      deleteTaluk: async (talukId) => {
+        try {
+          await api.deleteTaluk(talukId);
+          set((state) => ({
+            taluks: state.taluks.filter((taluk) => taluk.id !== talukId),
+          }));
+          return true;
+        } catch (error) {
+          return false;
+        }
+      },
       fetchGPs: async () => {
         try {
           const result = await api.getGPs();
@@ -790,7 +946,13 @@ export const useDataStore = create()(
       fetchDashboardMetrics: async () => {
         try {
           const result = await api.getDashboardMetrics();
-          set({ dashboardMetrics: result });
+          set({
+            dashboardMetrics: result,
+            totalUniqueVehicles:
+              result?.totalUniqueVehicles ??
+              result?.metrics?.totalUniqueVehicles ??
+              0,
+          });
           return result;
         } catch (error) {
           return null;

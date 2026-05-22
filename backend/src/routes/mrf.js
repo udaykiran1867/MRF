@@ -30,6 +30,37 @@ async function enrichRequestsWithGPNames(requests) {
   }));
 }
 
+async function enrichReceivedWithRequestDetails(receivedRows) {
+  if (!receivedRows || receivedRows.length === 0) return receivedRows;
+
+  const requestIds = [
+    ...new Set(receivedRows.map((row) => row.request_id).filter(Boolean)),
+  ];
+  if (requestIds.length === 0) return receivedRows;
+
+  const { data: requests, error } = await supabase
+    .from("waste_requests")
+    .select("id, quantity, mrf_operator_name, description, gp_name")
+    .in("id", requestIds);
+
+  if (error) throw error;
+
+  const requestMap = Object.fromEntries(
+    (requests || []).map((request) => [request.id, request]),
+  );
+
+  return receivedRows.map((row) => {
+    const request = requestMap[row.request_id];
+    return {
+      ...row,
+      gp_name: row.gp_name || request?.gp_name || null,
+      mrf_operator_name: request?.mrf_operator_name || null,
+      requested_quantity: request?.quantity ?? 0,
+      request_description: request?.description || "",
+    };
+  });
+}
+
 router.get(
   "/:mrfId/setup",
   asyncHandler(async (req, res) => {
@@ -190,6 +221,69 @@ router.post(
   }),
 );
 
+router.patch(
+  "/financials/:entryId",
+  asyncHandler(async (req, res) => {
+    const { entryId } = req.params;
+    const payload = req.body || {};
+
+    const updates = {
+      date: payload.date,
+      plastic_sold: payload.plasticSold || 0,
+      plastic_revenue: payload.plasticRevenue || 0,
+      rdf: payload.rdf || 0,
+      rdf_revenue: payload.rdfRevenue || 0,
+      road_usage: payload.roadUsage || 0,
+      road_usage_revenue: payload.roadUsageRevenue || 0,
+      other_waste: payload.otherWaste || 0,
+      other_revenue: payload.otherRevenue || 0,
+      total_revenue: payload.totalRevenue || 0,
+      expenses: payload.expenses || 0,
+      profit_loss: (payload.totalRevenue || 0) - (payload.expenses || 0),
+    };
+
+    const { data, error } = await supabase
+      .from("financial_entries")
+      .update(updates)
+      .eq("id", entryId)
+      .select("*")
+      .single();
+
+    if (error) return fail(res, error.message, 500);
+    return ok(res, data);
+  }),
+);
+
+router.delete(
+  "/financials/:entryId",
+  asyncHandler(async (req, res) => {
+    const { entryId } = req.params;
+
+    const { error } = await supabase
+      .from("financial_entries")
+      .delete()
+      .eq("id", entryId);
+
+    if (error) return fail(res, error.message, 500);
+    return ok(res, { id: entryId });
+  }),
+);
+
+router.get(
+  "/:mrfId/financials",
+  asyncHandler(async (req, res) => {
+    const { mrfId } = req.params;
+    const { data, error } = await supabase
+      .from("financial_entries")
+      .select("*")
+      .eq("mrf_id", mrfId)
+      .order("created_at", { ascending: false });
+
+    if (error) return fail(res, error.message, 500);
+    return ok(res, data || []);
+  }),
+);
+
 router.get(
   "/operator/:userId/requests",
   asyncHandler(async (req, res) => {
@@ -303,7 +397,25 @@ router.post(
       .single();
 
     if (error) return fail(res, error.message, 500);
-    return ok(res, data, 201);
+
+    const [enrichedData] = await enrichReceivedWithRequestDetails([data]);
+    return ok(res, enrichedData || data, 201);
+  }),
+);
+
+router.get(
+  "/:mrfId/received",
+  asyncHandler(async (req, res) => {
+    const { mrfId } = req.params;
+    const { data, error } = await supabase
+      .from("waste_received")
+      .select("*")
+      .eq("mrf_id", mrfId)
+      .order("created_at", { ascending: false });
+
+    if (error) return fail(res, error.message, 500);
+    const enrichedData = await enrichReceivedWithRequestDetails(data || []);
+    return ok(res, enrichedData || []);
   }),
 );
 

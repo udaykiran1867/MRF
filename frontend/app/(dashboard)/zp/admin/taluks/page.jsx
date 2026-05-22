@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Loader2, Plus } from "lucide-react";
+import { Edit2, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,12 +38,15 @@ const talukSchema = z.object({
 });
 
 export default function TalukManagementPage() {
-  const { taluks, createTaluk, fetchTaluks } = useDataStore();
+  const { taluks, createTaluk, updateTaluk, deleteTaluk, fetchTaluks } =
+    useDataStore();
   const [isOpen, setIsOpen] = useState(false);
+  const [editingTaluk, setEditingTaluk] = useState(null);
   const {
     register,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(talukSchema),
@@ -55,18 +58,66 @@ export default function TalukManagementPage() {
     }
   }, [fetchTaluks, taluks.length]);
 
+  useEffect(() => {
+    if (editingTaluk) {
+      setValue("talukName", editingTaluk.taluk_name || editingTaluk.name || "");
+    }
+  }, [editingTaluk, setValue]);
+
+  const closeDialog = () => {
+    setIsOpen(false);
+    setEditingTaluk(null);
+    reset();
+  };
+
+  const openCreateDialog = () => {
+    setEditingTaluk(null);
+    reset({ talukName: "" });
+    setIsOpen(true);
+  };
+
+  const openEditDialog = (taluk) => {
+    setEditingTaluk(taluk);
+    setValue("talukName", taluk.taluk_name || taluk.name || "");
+    setIsOpen(true);
+  };
+
   const onSubmit = async (data) => {
-    const result = await createTaluk({
+    const payload = {
       talukName: data.talukName,
-      createdAt: new Date().toISOString(),
-    });
+    };
+    const result = editingTaluk
+      ? await updateTaluk(editingTaluk.id, payload)
+      : await createTaluk({
+          ...payload,
+          createdAt: new Date().toISOString(),
+        });
     if (result) {
-      toast.success("Taluk created successfully!");
-      reset();
-      setIsOpen(false);
+      toast.success(
+        editingTaluk
+          ? "Taluk updated successfully!"
+          : "Taluk created successfully!",
+      );
+      closeDialog();
       await fetchTaluks();
     } else {
-      toast.error("Failed to create taluk");
+      toast.error(
+        editingTaluk ? "Failed to update taluk" : "Failed to create taluk",
+      );
+    }
+  };
+
+  const handleDelete = async (taluk) => {
+    const confirmed = window.confirm(
+      `Delete taluk \"${taluk.taluk_name || taluk.name}\"?`,
+    );
+    if (!confirmed) return;
+
+    const deleted = await deleteTaluk(taluk.id);
+    if (deleted) {
+      toast.success("Taluk deleted successfully!");
+    } else {
+      toast.error("Failed to delete taluk");
     }
   };
 
@@ -81,18 +132,25 @@ export default function TalukManagementPage() {
             Create taluks for Zilla Panchayat administration
           </p>
         </div>
-        <Dialog open={isOpen} onOpenChange={setIsOpen}>
+        <Dialog
+          open={isOpen}
+          onOpenChange={(open) => (open ? setIsOpen(true) : closeDialog())}
+        >
           <DialogTrigger asChild>
-            <Button>
+            <Button onClick={openCreateDialog}>
               <Plus className="mr-2 h-4 w-4" />
               Create Taluk
             </Button>
           </DialogTrigger>
           <DialogContent className="max-h-[90vh] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>Create New Taluk</DialogTitle>
+              <DialogTitle>
+                {editingTaluk ? "Edit Taluk" : "Create New Taluk"}
+              </DialogTitle>
               <DialogDescription>
-                Add a taluk name for the Zilla Panchayat
+                {editingTaluk
+                  ? "Update the taluk name for the Zilla Panchayat"
+                  : "Add a taluk name for the Zilla Panchayat"}
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={handleSubmit(onSubmit)}>
@@ -120,8 +178,10 @@ export default function TalukManagementPage() {
                   {isSubmitting ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      Saving...
+                      {editingTaluk ? "Updating..." : "Saving..."}
                     </>
+                  ) : editingTaluk ? (
+                    "Update Taluk"
                   ) : (
                     "Create Taluk"
                   )}
@@ -149,6 +209,9 @@ export default function TalukManagementPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Taluk Name</TableHead>
+                  <TableHead className="w-[160px] text-right">
+                    Actions
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -156,6 +219,29 @@ export default function TalukManagementPage() {
                   <TableRow key={taluk.id}>
                     <TableCell className="font-medium">
                       {taluk.taluk_name || taluk.name}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          className="text-secondary-foreground hover:text-secondary-foreground"
+                          onClick={() => openEditDialog(taluk)}
+                        >
+                          <Edit2 className="mr-2 h-4 w-4" />
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => handleDelete(taluk)}
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" />
+                          Delete
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
